@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Relay — Trainer Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>Relay · Trainer</h1>
+  <span class="badge" id="dayBadge"></span>
+  <span class="badge" id="phaseBadge"></span>
+</header>
+<main>
+  <section>
+    <h2>1 · Today's transcript & AI brief</h2>
+    <div class="row">
+      <button onclick="genBrief()">Generate brief</button>
+      <button class="ghost" onclick="loadAll()">Refresh</button>
+    </div>
+    <pre id="brief">No brief yet. Chat with the user on Day 0, then generate.</pre>
+  </section>
+
+  <section>
+    <h2>2 · Shortlist the problem</h2>
+    <label>Problem title</label><input id="pTitle" placeholder="e.g. Catastrophizing about job change">
+    <label>Detail (user's reasoning, in trainer's words)</label><textarea id="pDetail" rows="2"></textarea>
+    <button onclick="addProblem()">Save & shortlist</button>
+    <table id="problems"><tr><th>#</th><th>Title</th><th>Detail</th></tr></table>
+  </section>
+
+  <section>
+    <h2>3 · Write tomorrow's roadmap (this is what the AI executes)</h2>
+    <label>Problem ID (from table above)</label><input id="rPid" placeholder="1">
+    <label>Goal for tomorrow</label><textarea id="rGoal" rows="2" placeholder="e.g. Help the user surface the assumption that quitting = failure"></textarea>
+    <div class="row">
+      <div><label>Techniques</label><input id="rTech" placeholder="Socratic probing, steelmanning"></div>
+      <div><label>Topics to avoid</label><input id="rAvoid" placeholder="Family history — too early"></div>
+    </div>
+    <label>Success signal (how you'll know it worked)</label><input id="rSignal" placeholder="User names the assumption in their own words">
+    <label>Notes for the AI coach</label><textarea id="rNotes" rows="2"></textarea>
+    <button onclick="addRoadmap()">Set roadmap</button>
+  </section>
+
+  <section>
+    <h2>4 · End of day → memory curation + coverage</h2>
+    <div class="row">
+      <button onclick="endDay()">End day (curate memory, coverage report)</button>
+      <button class="ghost" onclick="nextDay()">Start next day</button>
+    </div>
+    <pre id="coverage">Coverage reports appear here after you end a day that had a roadmap.</pre>
+  </section>
+
+  <section>
+    <h2>Short-term memory (what the coach AI actually sees)</h2>
+    <table id="memory"><tr><th>Tier</th><th>Kind</th><th>Content</th><th></th></tr></table>
+    <p class="muted">Full transcripts are archived separately. Only curated short-term items enter the coach's context. Click ✕ to forget.</p>
+  </section>
+</main>
+<script>
+async function loadAll() {
+  const s = await (await fetch('/api/state')).json();
+  document.getElementById('dayBadge').textContent = 'Day ' + s.day;
+  document.getElementById('phaseBadge').textContent = s.phase + (s.llm_mode === 'mock' ? ' · mock LLM' : '');
+
+  const probs = await (await fetch('/api/problems')).json();
+  document.getElementById('problems').innerHTML = '<tr><th>#</th><th>Title</th><th>Detail</th></tr>' +
+    probs.map(p => `<tr><td>${p.id}</td><td>${p.title}</td><td>${p.detail}</td></tr>`).join('');
+
+  const mem = await (await fetch('/api/memory')).json();
+  document.getElementById('memory').innerHTML = '<tr><th>Tier</th><th>Kind</th><th>Content</th><th></th></tr>' +
+    mem.filter(m => m.active).map(m =>
+      `<tr><td><span class="pill">${m.tier}</span></td><td>${m.kind}</td><td>${m.content}</td>
+       <td><button class="ghost" onclick="forget(${m.id})">✕</button></td></tr>`).join('');
+
+  const reps = await (await fetch('/api/reports')).json();
+  const cov = reps.find(r => r.kind === 'coverage');
+  if (cov) document.getElementById('coverage').textContent = `Day ${cov.day} coverage:\n` + cov.content;
+}
+
+async function genBrief() {
+  document.getElementById('brief').textContent = 'Generating…';
+  const b = await (await fetch('/api/brief', {method: 'POST'})).json();
+  document.getElementById('brief').textContent = JSON.stringify(b, null, 2);
+}
+
+async function addProblem() {
+  await fetch('/api/problems', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({title: pTitle.value, detail: pDetail.value})});
+  pTitle.value = pDetail.value = ''; loadAll();
+}
+
+async function addRoadmap() {
+  const r = await (await fetch('/api/roadmap', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({problem_id: +rPid.value, goal: rGoal.value, techniques: rTech.value,
+      topics_to_avoid: rAvoid.value, success_signal: rSignal.value, notes: rNotes.value})})).json();
+  alert('Roadmap set for Day ' + r.for_day); loadAll();
+}
+
+async function endDay() {
+  const r = await (await fetch('/api/end_day', {method: 'POST'})).json();
+  document.getElementById('coverage').textContent = r.coverage ? JSON.stringify(r.coverage, null, 2) : 'Day 0 — no roadmap to cover. Memory curated.';
+  loadAll();
+}
+
+async function nextDay() { await fetch('/api/next_day', {method: 'POST'}); loadAll(); }
+async function forget(id) { await fetch('/api/memory/' + id, {method: 'DELETE'}); loadAll(); }
+loadAll();
+</script>
+</body>
+</html>

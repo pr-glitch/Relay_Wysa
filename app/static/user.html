@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Relay — Coaching</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>Relay</h1>
+  <span class="badge" id="dayBadge">Day …</span>
+  <span class="badge" id="modeBadge"></span>
+</header>
+<main>
+  <section>
+    <div id="chat"></div>
+    <div class="composer">
+      <input id="input" placeholder="Type what's on your mind…" autofocus>
+      <button id="send">Send</button>
+    </div>
+    <p class="muted">Your coach checks in daily. Everything you share stays between you and your coaching system.</p>
+  </section>
+</main>
+<script>
+const chat = document.getElementById('chat');
+const input = document.getElementById('input');
+
+function addMsg(role, text, safety) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + role + (safety ? ' safety' : '');
+  d.textContent = text;
+  chat.appendChild(d);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+async function load() {
+  const s = await (await fetch('/api/state')).json();
+  document.getElementById('dayBadge').textContent = 'Day ' + s.day + (s.day === 0 ? ' · getting to know you' : '');
+  document.getElementById('modeBadge').textContent = s.llm_mode === 'mock' ? 'mock LLM' : 'live LLM';
+  const t = await (await fetch('/api/transcript?day=' + s.day)).json();
+  chat.innerHTML = '';
+  t.forEach(m => addMsg(m.role, m.content, m.content.includes('crisis line')));
+}
+
+async function send() {
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  addMsg('user', text);
+  const r = await (await fetch('/api/chat', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({message: text})
+  })).json();
+  addMsg('assistant', r.reply, r.safety);
+}
+
+document.getElementById('send').onclick = send;
+input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+load();
+</script>
+</body>
+</html>
